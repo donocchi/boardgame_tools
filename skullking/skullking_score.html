@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>スカルキング スコア表</title>
+    <style>
+        * { -webkit-tap-highlight-color: rgba(0,0,0,0.08); }
+        html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+        body { font-family: sans-serif; padding: 10px; background: #f0f0f0; margin: 0; overscroll-behavior: contain; }
+
+        /* タイトル・人数・リセットの横並び(幅が足りなければ折り返す) */
+        .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 10px; }
+        h2 { margin: 0; font-size: 20px; }
+        .count-selector { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; gap: 5px; align-items: center; user-select: none; -webkit-user-select: none; }
+        .count-selector .label { font-weight: bold; font-size: 14px; margin-right: 2px; white-space: nowrap; }
+        .count-btn { padding: 0; width: 44px; height: 44px; border: 2px solid #2c3e50; background: white; color: #2c3e50; border-radius: 4px; font-size: 16px; font-weight: bold; cursor: pointer; touch-action: manipulation; }
+        .count-btn.active { background: #2c3e50; color: white; }
+        .reset { flex: 1 1 auto; margin-left: 10px; padding: 0 10px; height: 44px; font-size: 16px; font-weight: bold; border: none; border-radius: 4px; background: #e74c3c; color: white; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+
+        /* スコア表(グラフは表の後ろに重ねる) */
+        .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .table-inner { position: relative; background: white; }
+        #graph { position: absolute; z-index: 0; pointer-events: none; }
+        #graph g { opacity: 0.2; } /* 折れ線グラフの濃さ */
+        table { position: relative; z-index: 1; width: 100%; border-collapse: collapse; table-layout: fixed; }
+        th, td { border: 1px solid #ccc; padding: 4px 2px; text-align: center; font-size: 14px; }
+        th { background: #2c3e50; color: white; }
+        th:first-child { width: 44px; }
+        td.round-label { background: #ecf0f1; font-size: 16px; font-weight: bold; user-select: none; -webkit-user-select: none; }
+        input { width: 100%; padding: 10px 2px; font-size: 16px; text-align: center; border: 1px solid #ddd; border-radius: 0; box-sizing: border-box; background: white; color: #222; -webkit-appearance: none; appearance: none; }
+        input.name { font-weight: bold; background: #fafafa; }
+        input:focus { outline: 2px solid #3498db; outline-offset: -2px; }
+
+        /* 点数のマス(行の高さ --row-h は画面に合わせて自動で決まり、文字も連動する) */
+        tbody td { padding: 2px; }
+        tbody input { display: block; height: calc(var(--row-h, 49px) - 5px); padding: 0 2px; background: transparent; font-weight: bold; font-size: clamp(16px, calc(var(--row-h, 49px) * 0.45), 22px); }
+        tbody input:focus { background: rgba(255,255,255,0.85); }
+
+        /* 並べ替えボタン */
+        .move-buttons { display: flex; gap: 2px; margin-bottom: 3px; }
+        .move-btn { flex: 1; min-width: 0; height: 36px; padding: 0; border: none; border-radius: 3px; background: #4a6278; color: white; font-size: 14px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+        .move-btn:disabled { opacity: 0.25; cursor: default; }
+
+        /* スタートプレイヤーの列(緑)と、今のラウンド */
+        th.start-col { background: #58c98b; }
+        th.start-col input.name { background: #d8f5e3; }
+        td.start-col { background: rgba(88,201,139,0.2); }
+        td.round-label.current { background: #2c3e50; color: white; }
+
+        /* 合計行 */
+        tr.total td { background: #fffacd; font-weight: bold; font-size: 24px; padding: 12px 2px; user-select: none; -webkit-user-select: none; }
+        tr.total td:first-child { font-size: 14px; }
+        tr.total td.leader { background: #ffd700; color: #c0392b; }
+
+        /* 高さが低い画面では、表の上下を詰める */
+        @media (max-height: 800px) {
+            .title-row { margin-bottom: 6px; }
+            .move-btn { height: 28px; }
+            input.name { padding: 5px 2px; }
+            tr.total td { padding: 5px 2px; }
+        }
+
+        /* リセットの確認画面 */
+        .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 1000; align-items: center; justify-content: center; padding: 20px; }
+        .modal.show { display: flex; }
+        .modal-content { background: white; padding: 20px; border-radius: 8px; max-width: 380px; width: 100%; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; }
+        .modal-content h3 { margin: 0 0 6px; font-size: 18px; }
+        .modal-content button { width: 100%; padding: 14px; font-size: 16px; border: none; border-radius: 4px; color: white; min-height: 48px; touch-action: manipulation; font-weight: bold; cursor: pointer; }
+        .btn-scores { background: #e67e22; }
+        .btn-all { background: #e74c3c; }
+        .btn-cancel { background: #7f8c8d; }
+    </style>
+</head>
+<body>
+    <div class="title-row">
+        <h2>🏴‍☠️ スカルキング スコア表</h2>
+        <div class="count-selector">
+            <span class="label">人数</span>
+            <button class="count-btn" data-count="4" onclick="changePlayerCount(4)">4</button>
+            <button class="count-btn" data-count="5" onclick="changePlayerCount(5)">5</button>
+            <button class="count-btn" data-count="6" onclick="changePlayerCount(6)">6</button>
+            <button class="count-btn" data-count="7" onclick="changePlayerCount(7)">7</button>
+            <button class="count-btn" data-count="8" onclick="changePlayerCount(8)">8</button>
+            <button class="reset" onclick="showResetModal()">リセット</button>
+        </div>
+    </div>
+
+    <div class="table-wrap" id="table-wrap">
+        <div class="table-inner" id="table-inner">
+            <svg id="graph" aria-hidden="true"></svg>
+            <table id="score-table">
+                <thead></thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+            </table>
+        </div>
+    </div>
+
+    <div id="reset-modal" class="modal" onclick="if(event.target===this)hideResetModal()">
+        <div class="modal-content">
+            <h3>リセット</h3>
+            <button class="btn-scores" onclick="clearScoresOnly()">スコアのみクリア(名前は残す)</button>
+            <button class="btn-all" onclick="clearAll()">全部クリア</button>
+            <button class="btn-cancel" onclick="hideResetModal()">キャンセル</button>
+        </div>
+    </div>
+
+    <script>
+        let NUM_PLAYERS = 6;
+        const NUM_ROUNDS = 10;
+        const MIN_PLAYERS = 4;
+        const MAX_PLAYERS = 8;
+        const ROW_MIN = 26; // 1行の高さの下限(px)
+        const ROW_MAX = 49; // 1行の高さの上限(px)
+
+        // ----- グラフの設定 -----
+        // 平均点を置く行。左から R1, R2 … R10 まで入力が済んだとき(6.5 = R6とR7の間)
+        const AVERAGE_ROWS = [6, 6.5, 7, 7.5, 8, 3, 3.5, 4, 4.5, 5];
+        // 平均から上下に何点分を見せるか(小さいほど点差が大きく見える)
+        const SCORE_RANGE = 100;
+
+        // localStorage が使えない環境(iOS Safari の file:// 直開き等)でも落ちないようにする
+        const storage = {
+            get(key) {
+                try { return localStorage.getItem(key); } catch (e) { return null; }
+            },
+            set(key, value) {
+                try { localStorage.setItem(key, value); return true; } catch (e) { return false; }
+            },
+            remove(key) {
+                try { localStorage.removeItem(key); } catch (e) {}
+            },
+            keys() {
+                try { return Object.keys(localStorage); } catch (e) { return []; }
+            }
+        };
+
+        // テーブルを動的に生成
+        function buildTable() {
+            // 並べ替えボタン + 名前入力行(ヘッダ)
+            let head = '<tr><th>名前</th>';
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                head += `<th>
+                    <div class="move-buttons">
+                        <button class="move-btn" onclick="movePlayer(${p}, -1)" aria-label="左へ移動" ${p === 1 ? 'disabled' : ''}>◀&#xFE0E;</button>
+                        <button class="move-btn" onclick="movePlayer(${p}, 1)" aria-label="右へ移動" ${p === NUM_PLAYERS ? 'disabled' : ''}>▶&#xFE0E;</button>
+                    </div>
+                    <input type="text" class="name" id="name_${p}" placeholder="P${p}" autocomplete="off" autocapitalize="off">
+                </th>`;
+            }
+            head += '</tr>';
+            document.querySelector('#score-table thead').innerHTML = head;
+
+            // 各ラウンドの入力行
+            let body = '';
+            for (let r = 1; r <= NUM_ROUNDS; r++) {
+                body += `<tr><td class="round-label">R${r}</td>`;
+                for (let p = 1; p <= NUM_PLAYERS; p++) {
+                    body += `<td><input type="number" step="10" id="s_${r}_${p}" oninput="updateTotals()"></td>`;
+                }
+                body += '</tr>';
+            }
+            document.querySelector('#score-table tbody').innerHTML = body;
+
+            // 合計行
+            let foot = '<tr class="total"><td>合計</td>';
+            for (let p = 1; p <= NUM_PLAYERS; p++) foot += `<td id="total_${p}">0</td>`;
+            foot += '</tr>';
+            document.querySelector('#score-table tfoot').innerHTML = foot;
+
+            // 人数に合わせて表の最小幅を決める(足りない分は横スクロール)
+            document.getElementById('table-inner').style.minWidth = `${44 + NUM_PLAYERS * 62}px`;
+        }
+
+        // 人数変更ボタンのハイライトを更新
+        function updateCountButtons() {
+            document.querySelectorAll('.count-btn').forEach(btn => {
+                btn.classList.toggle('active', parseInt(btn.dataset.count) === NUM_PLAYERS);
+            });
+        }
+
+        // 人数を変更(残る人の入力データは引き継ぐ)
+        function changePlayerCount(newCount) {
+            if (newCount < MIN_PLAYERS || newCount > MAX_PLAYERS) return;
+            if (newCount === NUM_PLAYERS) return;
+
+            // 現在の入力値をスナップショット
+            const snap = {};
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                snap[`name_${p}`] = document.getElementById(`name_${p}`).value;
+                for (let r = 1; r <= NUM_ROUNDS; r++) {
+                    snap[`s_${r}_${p}`] = document.getElementById(`s_${r}_${p}`).value;
+                }
+            }
+
+            NUM_PLAYERS = newCount;
+            buildTable();
+            updateCountButtons();
+
+            // 引き継ぎ
+            for (const key in snap) {
+                const el = document.getElementById(key);
+                if (el) el.value = snap[key];
+            }
+            updateTotals();
+            fitHeight();
+            saveScore();
+        }
+
+        // 隣の列と入れ替え(名前と全ラウンドの点数をまとめて動かす)
+        function movePlayer(p, direction) {
+            const q = p + direction;
+            if (q < 1 || q > NUM_PLAYERS) return;
+
+            const swap = (idA, idB) => {
+                const a = document.getElementById(idA);
+                const b = document.getElementById(idB);
+                const value = a.value;
+                a.value = b.value;
+                b.value = value;
+            };
+            swap(`name_${p}`, `name_${q}`);
+            for (let r = 1; r <= NUM_ROUNDS; r++) swap(`s_${r}_${p}`, `s_${r}_${q}`);
+
+            updateTotals();
+            saveScore();
+        }
+
+        // 合計・トップの人・スタートプレイヤー・グラフを更新
+        function updateTotals() {
+            const totals = [];
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                let total = 0;
+                for (let r = 1; r <= NUM_ROUNDS; r++) {
+                    const v = parseInt(document.getElementById(`s_${r}_${p}`).value);
+                    if (!isNaN(v)) total += v;
+                }
+                totals.push(total);
+                const cell = document.getElementById(`total_${p}`);
+                cell.textContent = total;
+                cell.classList.remove('leader');
+            }
+            const hasInput = totals.some(t => t !== 0);
+            if (hasInput) {
+                const max = Math.max(...totals);
+                for (let p = 1; p <= NUM_PLAYERS; p++) {
+                    if (totals[p - 1] === max) {
+                        document.getElementById(`total_${p}`).classList.add('leader');
+                    }
+                }
+            }
+            updateStartPlayer();
+            drawGraph();
+        }
+
+        // 今のラウンド = 全員分そろっていない最初の行(全部入力済みなら NUM_ROUNDS + 1)
+        function getCurrentRound() {
+            for (let r = 1; r <= NUM_ROUNDS; r++) {
+                for (let p = 1; p <= NUM_PLAYERS; p++) {
+                    if (document.getElementById(`s_${r}_${p}`).value === '') return r;
+                }
+            }
+            return NUM_ROUNDS + 1;
+        }
+
+        // 今のラウンドとスタートプレイヤーの列に色を付ける
+        function updateStartPlayer() {
+            const current = getCurrentRound();
+            // R1は左端、R2は左から2番目…右端の次は左端に戻る(全部入力済みなら色なし)
+            const start = current <= NUM_ROUNDS ? (current - 1) % NUM_PLAYERS + 1 : 0;
+            document.querySelectorAll('#score-table thead tr, #score-table tbody tr').forEach(row => {
+                for (let p = 1; p <= NUM_PLAYERS; p++) {
+                    row.cells[p].classList.toggle('start-col', p === start);
+                }
+            });
+            document.querySelectorAll('#score-table td.round-label').forEach((td, i) => {
+                td.classList.toggle('current', i + 1 === current);
+            });
+        }
+
+        // ----- 合計点の折れ線グラフ(平均点を基準に、上ほど高得点) -----
+        function drawGraph() {
+            const svg = document.getElementById('graph');
+            const tbody = document.querySelector('#score-table tbody');
+            if (!tbody.rows.length) return;
+
+            const totals = [];
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                totals.push(parseInt(document.getElementById(`total_${p}`).textContent) || 0);
+            }
+            if (totals.every(t => t === 0)) { svg.innerHTML = ''; return; }
+            const average = totals.reduce((a, b) => a + b, 0) / totals.length;
+
+            // R1〜R10 の点数マスの範囲にグラフを合わせる
+            const innerRect = document.getElementById('table-inner').getBoundingClientRect();
+            const bodyRect = tbody.getBoundingClientRect();
+            const cells = tbody.rows[0].cells;
+            const left = cells[0].getBoundingClientRect().right;
+            const width = bodyRect.right - left;
+            const height = bodyRect.height;
+            if (width <= 0 || height <= 0) return;
+            svg.style.left = `${left - innerRect.left}px`;
+            svg.style.top = `${bodyRect.top - innerRect.top}px`;
+            svg.setAttribute('width', width);
+            svg.setAttribute('height', height);
+
+            // 入力が済んだ最後のラウンドから、平均点の位置と描く範囲を決める
+            const rowHeight = height / NUM_ROUNDS;
+            const lastRound = Math.max(1, getCurrentRound() - 1);
+            const averageRow = AVERAGE_ROWS[lastRound - 1];
+            const useBelow = averageRow > lastRound; // true = 下の空き行、false = 上の入力済みの行
+            const pad = 10;
+            const areaTop = (useBelow ? lastRound : 0) * rowHeight + pad;
+            const areaBottom = (useBelow ? NUM_ROUNDS : lastRound - 1) * rowHeight - pad;
+            const averageY = (averageRow - 0.5) * rowHeight;
+
+            // 1点あたりの高さ(大きく離れた人がいても、範囲からはみ出さないように縮める)
+            const roomAbove = averageY - areaTop;
+            const roomBelow = areaBottom - averageY;
+            const scale = Math.min(
+                Math.min(roomAbove, roomBelow) / SCORE_RANGE,
+                roomAbove / (Math.max(...totals) - average),
+                roomBelow / (average - Math.min(...totals))
+            );
+
+            const points = totals.map((v, i) => {
+                const rect = cells[i + 1].getBoundingClientRect();
+                return {
+                    x: rect.left - left + rect.width / 2,
+                    y: averageY - (v - average) * scale
+                };
+            });
+            const line = points.map(pt => `${pt.x},${pt.y}`).join(' ');
+            const dots = points.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="7" fill="#2c3e50"/>`).join('');
+            svg.innerHTML = `<g><polyline points="${line}" fill="none" stroke="#2c3e50" stroke-width="3" stroke-linejoin="round"/>${dots}</g>`;
+        }
+
+        // ----- 名前〜合計が1画面に収まるように、行の高さを決める -----
+        let lastWidth = 0;
+
+        function fitHeight() {
+            // スマホのキーボードが出ただけのときは変えない
+            const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
+            if (typing && window.innerWidth === lastWidth && matchMedia('(pointer: coarse)').matches) return;
+            lastWidth = window.innerWidth;
+
+            const table = document.getElementById('score-table');
+            const wrap = document.getElementById('table-wrap');
+            const top = table.getBoundingClientRect().top + window.scrollY;
+            const scrollbar = wrap.offsetHeight - wrap.clientHeight;
+            // 最後の 12 は、表の下の余白(bodyのpadding 10px + 予備 2px)
+            const space = window.innerHeight - top - scrollbar - 12
+                - table.tHead.offsetHeight - table.tFoot.offsetHeight;
+            const rowHeight = Math.max(ROW_MIN, Math.min(ROW_MAX, Math.floor(space / NUM_ROUNDS)));
+            document.documentElement.style.setProperty('--row-h', `${rowHeight}px`);
+            drawGraph();
+        }
+
+        // ----- 自動保存 -----
+        let saveWarned = false;
+
+        function saveScore() {
+            let ok = storage.set('sk_player_count', NUM_PLAYERS);
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                if (!storage.set(`sk_name_${p}`, document.getElementById(`name_${p}`).value)) ok = false;
+                for (let r = 1; r <= NUM_ROUNDS; r++) {
+                    if (!storage.set(`sk_s_${r}_${p}`, document.getElementById(`s_${r}_${p}`).value)) ok = false;
+                }
+            }
+            // 保存できない環境のときだけ1回知らせる
+            if (!ok && !saveWarned) {
+                saveWarned = true;
+                alert('自動保存できません。ページを閉じると入力内容が消えます。');
+            }
+        }
+
+        // 保存データの読み込み
+        function loadScore() {
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                const name = storage.get(`sk_name_${p}`);
+                if (name !== null) document.getElementById(`name_${p}`).value = name;
+                for (let r = 1; r <= NUM_ROUNDS; r++) {
+                    const v = storage.get(`sk_s_${r}_${p}`);
+                    if (v !== null) document.getElementById(`s_${r}_${p}`).value = v;
+                }
+            }
+            updateTotals();
+        }
+
+        // リセットモーダルの表示制御
+        function showResetModal() {
+            document.getElementById('reset-modal').classList.add('show');
+        }
+        function hideResetModal() {
+            document.getElementById('reset-modal').classList.remove('show');
+        }
+
+        // スコアのみクリア(名前と人数は残す)
+        function clearScoresOnly() {
+            for (let p = 1; p <= NUM_PLAYERS; p++) {
+                for (let r = 1; r <= NUM_ROUNDS; r++) {
+                    document.getElementById(`s_${r}_${p}`).value = '';
+                }
+            }
+            storage.keys()
+                .filter(k => k.startsWith('sk_s_'))
+                .forEach(k => storage.remove(k));
+            updateTotals();
+            hideResetModal();
+        }
+
+        // 全部クリア(名前・スコア・人数を初期化)
+        function clearAll() {
+            storage.keys()
+                .filter(k => k.startsWith('sk_'))
+                .forEach(k => storage.remove(k));
+            NUM_PLAYERS = 6;
+            buildTable();
+            updateCountButtons();
+            updateTotals();
+            fitHeight();
+            hideResetModal();
+        }
+
+        // ----- 画面を常に点けたままにする(Wake Lock API) -----
+        let wakeLock = null;
+        let wakeLockPending = false;
+
+        async function acquireWakeLock() {
+            if (!('wakeLock' in navigator)) return;
+            if (wakeLock || wakeLockPending || document.visibilityState !== 'visible') return;
+            wakeLockPending = true;
+            try {
+                wakeLock = await navigator.wakeLock.request('screen');
+                wakeLock.addEventListener('release', () => { wakeLock = null; });
+            } catch (e) { /* 取得できなければ次のタップで再試行 */ }
+            wakeLockPending = false;
+        }
+
+        // 別の画面から戻ったときと、画面をタップしたときに再取得
+        document.addEventListener('visibilitychange', acquireWakeLock);
+        document.addEventListener('click', acquireWakeLock);
+        document.addEventListener('touchend', acquireWakeLock);
+
+        function init() {
+            const savedCount = parseInt(storage.get('sk_player_count'));
+            if (savedCount >= MIN_PLAYERS && savedCount <= MAX_PLAYERS) {
+                NUM_PLAYERS = savedCount;
+            }
+            buildTable();
+            updateCountButtons();
+            loadScore();
+            fitHeight();
+
+            // 名前や点数を入力するたびに自動保存
+            document.getElementById('score-table').addEventListener('input', saveScore);
+
+            // 画面サイズや向きが変わったら、行の高さとグラフを合わせ直す
+            window.addEventListener('load', fitHeight);
+            window.addEventListener('resize', fitHeight);
+            if ('ResizeObserver' in window) {
+                new ResizeObserver(drawGraph).observe(document.getElementById('table-inner'));
+            }
+
+            acquireWakeLock();
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>
