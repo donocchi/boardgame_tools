@@ -9,14 +9,24 @@
         html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
         body { font-family: sans-serif; padding: 10px; background: #f0f0f0; margin: 0; overscroll-behavior: contain; }
 
-        /* タイトル・人数・リセットの横並び(幅が足りなければ折り返す) */
+        /* タイトル・保存日時・人数・ロアタン・リセットの横並び(幅が足りなければ折り返す) */
         .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 10px; }
         h2 { margin: 0; font-size: 20px; }
+        .saved-time { font-size: 11px; color: #444; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .count-selector { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; gap: 5px; align-items: center; user-select: none; -webkit-user-select: none; }
         .count-selector .label { font-weight: bold; font-size: 14px; margin-right: 2px; white-space: nowrap; }
         .count-btn { padding: 0; width: 44px; height: 44px; border: 2px solid #2c3e50; background: white; color: #2c3e50; border-radius: 4px; font-size: 16px; font-weight: bold; cursor: pointer; touch-action: manipulation; }
         .count-btn.active { background: #2c3e50; color: white; }
+        .memo-link { flex: none; margin-left: 10px; padding: 0 12px; border-radius: 4px; background: #e67e22; color: white; font-size: 16px; font-weight: bold; line-height: 44px; text-decoration: none; white-space: nowrap; }
         .reset { flex: 1 1 auto; margin-left: 10px; padding: 0 10px; height: 44px; font-size: 16px; font-weight: bold; border: none; border-radius: 4px; background: #e74c3c; color: white; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+
+        /* スマホの幅では、タイトルと日時、ボタンをそれぞれ1行に収める */
+        @media (max-width: 480px) {
+            h2 { font-size: 17px; }
+            .count-selector .label { display: none; }
+            .memo-link { margin-left: 0; padding: 0 6px; font-size: 13px; }
+            .reset { margin-left: 0; padding: 0 8px; font-size: 14px; }
+        }
 
         /* スコア表(グラフは表の後ろに重ねる) */
         .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -75,6 +85,7 @@
 <body>
     <div class="title-row">
         <h2>🏴‍☠️ スカルキング スコア表</h2>
+        <span class="saved-time" id="saved-time">保存 --月--日 --:--</span>
         <div class="count-selector">
             <span class="label">人数</span>
             <button class="count-btn" data-count="4" onclick="changePlayerCount(4)">4</button>
@@ -82,6 +93,7 @@
             <button class="count-btn" data-count="6" onclick="changePlayerCount(6)">6</button>
             <button class="count-btn" data-count="7" onclick="changePlayerCount(7)">7</button>
             <button class="count-btn" data-count="8" onclick="changePlayerCount(8)">8</button>
+            <a class="memo-link" href="skullking_roatan.html">ロアタン</a>
             <button class="reset" onclick="showResetModal()">リセット</button>
         </div>
     </div>
@@ -112,7 +124,7 @@
         const MIN_PLAYERS = 4;
         const MAX_PLAYERS = 8;
         const ROW_MIN = 26; // 1行の高さの下限(px)
-        const ROW_MAX = 49; // 1行の高さの上限(px)
+        const ROW_MAX = 80; // 1行の高さの上限(px)
 
         // ----- グラフの設定 -----
         // 平均点を置く行。左から R1, R2 … R10 まで入力が済んだとき(6.5 = R6とR7の間)
@@ -139,12 +151,13 @@
         // テーブルを動的に生成
         function buildTable() {
             // 並べ替えボタン + 名前入力行(ヘッダ)
+            // ボタンは tabindex="-1" でフォーカス移動から外し、名前 → 次の人の名前 と進むようにする
             let head = '<tr><th>名前</th>';
             for (let p = 1; p <= NUM_PLAYERS; p++) {
                 head += `<th>
                     <div class="move-buttons">
-                        <button class="move-btn" onclick="movePlayer(${p}, -1)" aria-label="左へ移動" ${p === 1 ? 'disabled' : ''}>◀&#xFE0E;</button>
-                        <button class="move-btn" onclick="movePlayer(${p}, 1)" aria-label="右へ移動" ${p === NUM_PLAYERS ? 'disabled' : ''}>▶&#xFE0E;</button>
+                        <button class="move-btn" tabindex="-1" onclick="movePlayer(${p}, -1)" aria-label="左へ移動" ${p === 1 ? 'disabled' : ''}>◀&#xFE0E;</button>
+                        <button class="move-btn" tabindex="-1" onclick="movePlayer(${p}, 1)" aria-label="右へ移動" ${p === NUM_PLAYERS ? 'disabled' : ''}>▶&#xFE0E;</button>
                     </div>
                     <input type="text" class="name" id="name_${p}" placeholder="P${p}" autocomplete="off" autocapitalize="off">
                 </th>`;
@@ -368,11 +381,27 @@
                     if (!storage.set(`sk_s_${r}_${p}`, document.getElementById(`s_${r}_${p}`).value)) ok = false;
                 }
             }
+            if (ok) ok = storage.set('sk_saved_at', Date.now());
+            if (ok) {
+                showSavedTime();
+            } else {
+                document.getElementById('saved-time').textContent = '保存できません';
+            }
             // 保存できない環境のときだけ1回知らせる
             if (!ok && !saveWarned) {
                 saveWarned = true;
                 alert('自動保存できません。ページを閉じると入力内容が消えます。');
             }
+        }
+
+        // 最後に保存した日時を表示(例: 保存 1月1日 21:34)
+        function showSavedTime() {
+            const el = document.getElementById('saved-time');
+            const savedAt = parseInt(storage.get('sk_saved_at'));
+            if (isNaN(savedAt)) { el.textContent = '保存 --月--日 --:--'; return; }
+            const d = new Date(savedAt);
+            const two = n => String(n).padStart(2, '0');
+            el.textContent = `保存 ${d.getMonth() + 1}月${d.getDate()}日 ${two(d.getHours())}:${two(d.getMinutes())}`;
         }
 
         // 保存データの読み込み
@@ -407,6 +436,7 @@
                 .filter(k => k.startsWith('sk_s_'))
                 .forEach(k => storage.remove(k));
             updateTotals();
+            saveScore();
             hideResetModal();
         }
 
@@ -419,6 +449,7 @@
             buildTable();
             updateCountButtons();
             updateTotals();
+            showSavedTime();
             fitHeight();
             hideResetModal();
         }
@@ -451,6 +482,7 @@
             buildTable();
             updateCountButtons();
             loadScore();
+            showSavedTime();
             fitHeight();
 
             // 名前や点数を入力するたびに自動保存

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>スカルキング ロアタン</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0.08); }
+        body { font-family: sans-serif; margin: 0 auto; padding: 10px; max-width: 500px; height: 100vh; height: 100dvh; background: #f0f0f0; display: flex; flex-direction: column; gap: 10px; user-select: none; -webkit-user-select: none; }
+        a { align-self: flex-start; padding: 0 12px; border-radius: 4px; background: #2c3e50; color: white; font-size: 14px; font-weight: bold; line-height: 40px; text-decoration: none; }
+        button { border-radius: 8px; font-weight: bold; cursor: pointer; touch-action: manipulation; }
+        .bet { flex: 1; max-height: 180px; border: 2px solid #ccc; background: white; color: #7f8c8d; font-size: 48px; }
+        .bet.active { background: #e67e22; border-color: #e67e22; color: white; }
+        .clear { height: 56px; border: none; background: #e74c3c; color: white; font-size: 18px; }
+    </style>
+</head>
+<body>
+    <a href="skullking_score.html">← スコア表</a>
+    <button class="bet" data-value="0" onclick="select('0')">0</button>
+    <button class="bet" data-value="10" onclick="select('10')">10</button>
+    <button class="bet" data-value="20" onclick="select('20')">20</button>
+    <button class="clear" onclick="select('')">クリア</button>
+
+    <script>
+        // 選んだボタンに色を付けて保存('' はクリア)
+        function select(value) {
+            document.querySelectorAll('.bet').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.value === value);
+            });
+            try { localStorage.setItem('sk_memo', value); } catch (e) {}
+        }
+
+        // 前回の選択を復元
+        let saved = '';
+        try { saved = localStorage.getItem('sk_memo') || ''; } catch (e) {}
+        select(saved);
+    </script>
+</body>
+</html>
